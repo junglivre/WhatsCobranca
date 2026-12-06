@@ -29,6 +29,13 @@ const settings = {
 };
 Object.assign(process.env, settings);
 
+// Vencimento de cobrança usado nos cenários: calculado a partir do momento
+// da execução (nunca hardcoded), para nunca cair no passado e disparar o
+// sweep de OVERDUE pela simples passagem do tempo. 25 dias fica dentro do
+// teto de 30 dias que a Efí aceita para a expiração do Pix (expirationFor).
+const FUTURE_DUE_ISO = new Date(Date.now() + 25 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+const FUTURE_DUE_BR = `${FUTURE_DUE_ISO.slice(8, 10)}/${FUTURE_DUE_ISO.slice(5, 7)}/${FUTURE_DUE_ISO.slice(0, 4)}`;
+
 type Delivery = { session: string; chatId: string; text: string; providerId: string };
 type DeliveryMode = 'accept' | 'reject400' | 'reject503' | 'lose-response';
 type Payload = { id: string; timestamp: number; from: string; fromMe: boolean; body: string | null; hasMedia: boolean; media?: { url?: string; filename: string | null; mimetype: string } };
@@ -795,7 +802,7 @@ async function confirmOrder(description: string, customerName: string, value: st
   return order;
 }
 // 'cobrar OS <n> pix <vencimento>' + 'sim' — retorna o resumo e a resposta final.
-async function cobrarPixConfirm(osNumber: number, due = '10/12/2026') {
+async function cobrarPixConfirm(osNumber: number, due = FUTURE_DUE_BR) {
   const summary = await inbound(`cobrar OS ${osNumber} pix ${due}`);
   const done = await inbound('sim');
   await pending(null);
@@ -2165,13 +2172,13 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     await restartAppWith(asaasEnv());
     const order = await confirmOrder('Instalar tomada', 'Cliente Pix', '150');
     assert.equal(order.number, 1);
-    const summary = await inbound('cobrar OS 1 pix 10/12/2026');
-    assert.match(summary.text, /Cobrança Pix de R\$ 150,00 para Cliente Pix \(OS 000001\), vencimento 10\/12\/2026\. Confirma\?/);
+    const summary = await inbound(`cobrar OS 1 pix ${FUTURE_DUE_BR}`);
+    assert.match(summary.text, new RegExp(`Cobrança Pix de R\\$ 150,00 para Cliente Pix \\(OS 000001\\), vencimento ${FUTURE_DUE_BR}\\. Confirma\\?`));
     await pending('CHARGE_CONFIRM');
     const done = await inbound('sim');
     await pending(null);
     const charge = (await charges())[0]!;
-    assert.match(done.text, /Cobrança criada: OS 000001 · Pix · R\$ 150,00 · vencimento 10\/12\/2026\./);
+    assert.match(done.text, new RegExp(`Cobrança criada: OS 000001 · Pix · R\\$ 150,00 · vencimento ${FUTURE_DUE_BR}\\.`));
     assert.match(done.text, /Pix copia-e-cola:\n00020126pix-copia-e-cola-/);
     assert.equal(charge.status, 'PENDING');
     assert.equal(charge.provider, 'asaas');
@@ -2347,7 +2354,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     await restartAppWith(asaasEnv());
     const order = await confirmOrder('Servico timeout', 'Cliente Timeout', '150');
     asaasCreateThen500 = true; // a cobrança é gravada no provedor, mas a resposta se perde
-    const summary = await inbound(`cobrar OS ${order.number} pix 10/12/2026`);
+    const summary = await inbound(`cobrar OS ${order.number} pix ${FUTURE_DUE_BR}`);
     assert.match(summary.text, /Confirma\?/);
     const done = await inbound('sim');
     assert.match(done.text, /Cobrança criada: OS 000001/);
@@ -2415,7 +2422,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     const third = await confirmOrder('Servico duplo', 'Cliente Duplo', '100'); // OS 3
     await cobrarPixConfirm(third.number);
     const active = await inbound('cobrar OS 3 pix');
-    assert.match(active.text, /Já há cobrança ativa para a OS 000003: PIX R\$ 100,00 vence 10\/12\/2026 \(PENDING\)/);
+    assert.match(active.text, new RegExp(`Já há cobrança ativa para a OS 000003: PIX R\\$ 100,00 vence ${FUTURE_DUE_BR} \\(PENDING\\)`));
     await pending(null);
     assert.equal((await charges()).length, 1);
     assert.equal(asaasCallsTo('POST', '/payments').length, 1);
@@ -2430,12 +2437,12 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     const askDue = await inbound('boleto');
     assert.match(askDue.text, /Vencimento\? Responda DD\/MM\/AAAA, \+Nd ou - para usar/);
     await pending('CHARGE_DUE');
-    const summary = await inbound('20/11/2026');
-    assert.match(summary.text, /Cobrança Boleto de R\$ 200,00 para Cliente Boleto \(OS 000001\), vencimento 20\/11\/2026\. Confirma\?/);
+    const summary = await inbound(FUTURE_DUE_BR);
+    assert.match(summary.text, new RegExp(`Cobrança Boleto de R\\$ 200,00 para Cliente Boleto \\(OS 000001\\), vencimento ${FUTURE_DUE_BR}\\. Confirma\\?`));
     await pending('CHARGE_CONFIRM');
     const done = await inbound('sim');
     await pending(null);
-    assert.match(done.text, /Cobrança criada: OS 000001 · Boleto · R\$ 200,00 · vencimento 20\/11\/2026\./);
+    assert.match(done.text, new RegExp(`Cobrança criada: OS 000001 · Boleto · R\\$ 200,00 · vencimento ${FUTURE_DUE_BR}\\.`));
     assert.match(done.text, /Boleto: https:\/\/www\.asaas\.com\/b\/pdf\/fake-\d+/);
     assert.doesNotMatch(done.text, /copia-e-cola/);
     const charge = (await charges())[0]!;
@@ -2452,7 +2459,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     const order = await confirmOrder('Servico boleto cliente', 'Cliente Boleto Consentido', '90');
     await inbound('telefone Cliente Boleto Consentido 5511988887777');
     await inbound('autorizar Cliente Boleto Consentido');
-    await inbound(`cobrar OS ${order.number} boleto 20/11/2026`);
+    await inbound(`cobrar OS ${order.number} boleto ${FUTURE_DUE_BR}`);
     const offer = await inbound('sim');
     await pending('CHARGE_SEND_CONFIRM');
     assert.match(offer.text, /Enviar a cobrança de R\$ 90,00 ao cliente Cliente Boleto Consentido \(\+5511988887777\)\? Responda sim ou não\./);
@@ -2461,13 +2468,13 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     assert.match(sent.text, /Cobrança enviada ao cliente\./);
     const notice = (await notices()).find((entry) => entry.reply_to === '5511988887777@c.us');
     assert.ok(notice);
-    assert.match(notice!.body, /^Olá Cliente Boleto Consentido! Cobrança referente à OS 000001 — Servico boleto cliente: R\$ 90,00, vencimento 20\/11\/2026\.\nBoleto: https:\/\/www\.asaas\.com\/b\/pdf\/fake-\d+$/);
+    assert.match(notice!.body, new RegExp(`^Olá Cliente Boleto Consentido! Cobrança referente à OS 000001 — Servico boleto cliente: R\\$ 90,00, vencimento ${FUTURE_DUE_BR}\\.\\nBoleto: https:\\/\\/www\\.asaas\\.com\\/b\\/pdf\\/fake-\\d+$`));
   }],
   ['cobrar sem CPF/CNPJ recebe orientação determinística; após comando cpf a cobrança é criada', async () => {
     await restartAppWith(asaasEnv());
     const order = await confirmOrder('Servico fiscal', 'Cliente Fiscal', '150');
     asaasRequireFiscalId = true; // reproduz a rejeição real do sandbox Asaas
-    const summary = await inbound(`cobrar OS ${order.number} pix 10/12/2026`);
+    const summary = await inbound(`cobrar OS ${order.number} pix ${FUTURE_DUE_BR}`);
     assert.match(summary.text, /Confirma\?/);
     const failed = await inbound('sim');
     await pending(null);
@@ -2486,7 +2493,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     assert.equal(customerRow!.cpf_cnpj, '52998224725', 'documento gravado sem pontuação');
     assert.deepEqual((await audits(cpfReply.id)).map((entry) => [entry.entity_type, entry.action]), [['customer', 'SET_CPF_CNPJ']]);
     // Retry: updateCustomer (PUT) sincroniza o documento e a cobrança é criada.
-    const retry = await inbound(`cobrar OS ${order.number} pix 10/12/2026`);
+    const retry = await inbound(`cobrar OS ${order.number} pix ${FUTURE_DUE_BR}`);
     assert.match(retry.text, /Confirma\?/);
     const done = await inbound('sim');
     await pending(null);
@@ -2730,11 +2737,11 @@ const scenarios: Array<[string, () => Promise<void>]> = [
   ['efi pix: cob por txid com oauth único, copia-e-cola e reconciliação de timeout', async () => {
     await restartAppWith(efiEnv());
     const order = await confirmOrder('Servico efi', 'Cliente Efi', '150');
-    const confirm = await inbound(`cobrar OS ${order.number} pix 10/12/2026`);
+    const confirm = await inbound(`cobrar OS ${order.number} pix ${FUTURE_DUE_BR}`);
     assert.match(confirm.text, /Confirma\?/);
     const done = await inbound('sim');
     await pending(null);
-    assert.match(done.text, /Cobrança criada: OS 000001 · Pix · R\$ 150,00 · vencimento 10\/12\/2026\./);
+    assert.match(done.text, new RegExp(`Cobrança criada: OS 000001 · Pix · R\\$ 150,00 · vencimento ${FUTURE_DUE_BR}\\.`));
     assert.match(done.text, new RegExp(`Pix copia-e-cola:\\n000201efi-${'0'.repeat(25)}OS1C1-6304AB`));
     const charge = (await charges())[0]!;
     assert.equal(charge.provider, 'efi');
@@ -2749,7 +2756,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     // reconciliação por txid adota sem duplicar (GET, nunca segundo PUT).
     const second = await confirmOrder('Servico efi timeout', 'Cliente Efi Timeout', '90');
     efiCreateThen500 = true;
-    await inbound(`cobrar OS ${second.number} pix 10/12/2026`);
+    await inbound(`cobrar OS ${second.number} pix ${FUTURE_DUE_BR}`);
     const reconciled = await inbound('sim');
     await pending(null);
     assert.match(reconciled.text, /Cobrança criada: OS 000002/);
@@ -2792,7 +2799,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     await restartAppWith(efiEnv());
     const order = await confirmOrder('Servico efi boleto', 'Cliente Efi Boleto', '150');
     // Boleto não é suportado pelo adapter: rejeição clara, intenção em ERROR.
-    const askBoleto = await inbound(`cobrar OS ${order.number} boleto 10/12/2026`);
+    const askBoleto = await inbound(`cobrar OS ${order.number} boleto ${FUTURE_DUE_BR}`);
     assert.match(askBoleto.text, /Confirma\?/);
     const rejected = await inbound('sim');
     await pending(null);
