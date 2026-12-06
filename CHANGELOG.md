@@ -12,7 +12,7 @@
 - Dependências atualizadas (Fastify, Zod, imagem n8n 2.47.5) e migração `202611120001_correction_cycle`.
 - Datas de vencimento nos testes de integração passam a ser calculadas em runtime (antes hardcoded; uma delas já tinha vencido quando o projeto foi retomado em 06/12/2026).
 - Prova integrada: `npm run verify` VERIFY PASS (63 cenários PASS, exit 0) — integração PostgreSQL, HTTP real, n8n importado/ativo, recuperação de reinício, isolamento de proxy, unique/FK e restore exato em banco novo. Homologação Efí real e destino/agendador de backup externo permanecem pendentes por desenho (sem credenciais/ambiente neste ciclo).
-- **Deploy na stack operacional em 06/12/2026**, após backup prévio: migração aplicada sem perda de dados (contagens idênticas antes/depois), proxy e tick confirmados vivos. A validação financeira nova aflorou 2 achados reais pré-existentes (pagamento de R$ 200,00 sem data verificável e 2 eventos sem cobrança associada) que ficaram em revisão em vez de serem assumidos silenciosamente — detalhe em `RF-ISSUES.md`.
+- **Deploy na stack operacional em 06/12/2026**, após backup prévio: migração aplicada sem perda de dados (contagens idênticas antes/depois), proxy e tick confirmados vivos. A validação financeira nova corretamente recusou confirmar sozinha 2 eventos Asaas de 05/11/2026 sem data verificável/sem cobrança associada — sandbox anterior ao uso real, operador confirmou que não exigem ação — detalhe em `RF-ISSUES.md`.
 
 ## 0.9.0 — Retomar rascunho abandonado
 
