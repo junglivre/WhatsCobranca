@@ -19,11 +19,11 @@ Escopo desta POC: um operador autorizado, cadastro/busca de clientes, criação/
 
 ## Estado atual e pendências
 
-Revisão de 12/11/2026: ambiente em **homologação**, com Asaas sandbox e emissor fiscal `manual`. Efí tem adapter Pix e testes com fake, mas ainda precisa de correções e validação na homologação real. A integração direta com o Portal Nacional **não está implementada**.
+Ambiente em **homologação**: Asaas **sandbox** (`ASAAS_BASE_URL=https://api-sandbox.asaas.com/v3`) e emissor fiscal `manual`. Nenhuma cobrança real foi enviada a um cliente de verdade pelo Asaas — para ir a produção, troque `ASAAS_API_KEY`/`ASAAS_WEBHOOK_TOKEN`/`ASAAS_BASE_URL` pelos valores da conta real e reregistre o webhook lá; clientes/OS/cobranças de sandbox já existentes continuam no banco como histórico de teste, sem relação com a conta real. Efí tem adapter Pix e protocolo corrigido (ver seção própria), mas segue sem certificado/conta de homologação real autorizados — não ativar como provider até ter isso. A integração direta com o Portal Nacional **não está implementada**.
 
-O histórico registra 63 cenários aprovados na última execução completa (07/11/2026). Na revisão de 12/11, foram consultados código, filas, saúde dos serviços e alertas de dependências; a suíte não foi reexecutada. Saúde verde não comprova correção financeira nem cobertura dos casos de falha.
+Ciclo de correções de 12/11/2026 (diagnóstico em [SAME-PAGE-LOG.md](SAME-PAGE-LOG.md#revisão-geral-2026-11-12), disposição por achado em [RF-ISSUES.md](RF-ISSUES.md)) está **implementado e rodando na stack operacional** desde 06/12/2026: worker financeiro durável, ledger imutável, estados/parcelas/estornos corrigidos, estoque agregado em SQL, protocolo Efí aderente ao contrato oficial, proxy resolvendo DNS em runtime, backup/restore com retenção segura. `npm run verify`: 63 cenários PASS + VERIFY PASS (exit 0); migração aplicada na operação sem perda de dado.
 
-Consulte os achados, prioridades e critérios de correção no [registro da revisão](SAME-PAGE-LOG.md#revisão-geral-2026-11-12).
+Pendências conhecidas, fora do alcance deste ciclo: homologação Efí real (sem certificado/conta autorizados); agendador de backup (`scripts/backup-schedule.sh`) ainda não instalado em cron/systemd no host, nem destino externo configurado — o único backup protegido hoje é local e manual.
 
 ## Por que a conversa (de texto) não usa IA
 
