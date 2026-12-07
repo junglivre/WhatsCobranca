@@ -2073,7 +2073,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     assert.equal((await movements()).length, 1);
     // 'corrigir materiais' sem OS em edição não pode reabrir nada.
     const noEdit = await inbound('corrigir materiais');
-    assert.match(noEdit.text, /Não há OS em edição/);
+    assert.match(noEdit.text, /Não há nenhum atendimento em edição agora/);
     await pending(null);
     // Texto solto pós-confirmação nunca altera itens da OS confirmada.
     const loose = await inbound('2 cabo');
@@ -2383,17 +2383,17 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     assert.equal(asaasCallsTo('DELETE', `/payments/${charge.provider_charge_id}`).length, 1);
     assert.equal(asaasPayments[0]!.deleted, true);
     // Segunda tentativa: não há mais cobrança ativa.
-    assert.match((await inbound(`cancelar cobrança OS ${order.number}`)).text, /Não há cobrança ativa/);
+    assert.match((await inbound(`cancelar cobrança OS ${order.number}`)).text, /Não há cobrança em aberto ou vencida/);
     assert.equal(asaasCallsTo('DELETE', '/payments').length, 1);
   }],
   ['provider none responde determinístico e recebi continua funcionando', async () => {
     // Sem BILLING_PROVIDER no ambiente (padrão 'none').
     const order = await confirmOrder('Servico sem provider', 'Cliente Sem Provider', '150');
     const cobrar = await inbound(`cobrar OS ${order.number} pix`);
-    assert.match(cobrar.text, /Cobrança automática não configurada \(BILLING_PROVIDER=none\)\. Use 'recebi OS <n> <valor>' para registrar pagamento externo\./);
+    assert.match(cobrar.text, /Cobrança automática não está ligada nesta conta ainda\. Use 'recebi OS <n> <valor>' para registrar um pagamento que você recebeu por fora\./);
     await pending(null);
     assert.equal((await charges()).length, 0);
-    assert.match((await inbound('cobrar OS 1')).text, /BILLING_PROVIDER=none/);
+    assert.match((await inbound('cobrar OS 1')).text, /não está ligada nesta conta ainda/);
     await inbound(`recebi OS ${order.number} 150 dinheiro`);
     const done = await inbound('sim');
     assert.match(done.text, /Recebimento registrado: OS 000001, R\$ 150,00 \(dinheiro\)\./);
@@ -2410,7 +2410,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
       pendingCustomerId,
     );
     const rejected = await inbound('cobrar OS 1 pix');
-    assert.match(rejected.text, /A OS 000001 não está confirmada \(status: AGUARDANDO_DADOS\)/);
+    assert.match(rejected.text, /A OS 000001 não está confirmada \(sem valor definido\)/);
     await pending(null);
     assert.equal((await charges()).length, 0);
     // OS confirmada sem valor.
@@ -2422,7 +2422,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     const third = await confirmOrder('Servico duplo', 'Cliente Duplo', '100'); // OS 3
     await cobrarPixConfirm(third.number);
     const active = await inbound('cobrar OS 3 pix');
-    assert.match(active.text, new RegExp(`Já há cobrança ativa para a OS 000003: PIX R\\$ 100,00 vence ${FUTURE_DUE_BR} \\(PENDING\\)`));
+    assert.match(active.text, new RegExp(`Já há cobrança ativa para a OS 000003: PIX R\\$ 100,00 vence ${FUTURE_DUE_BR} \\(em aberto\\)`));
     await pending(null);
     assert.equal((await charges()).length, 1);
     assert.equal(asaasCallsTo('POST', '/payments').length, 1);
@@ -2581,7 +2581,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     await pending('INVOICE_CONFIRM');
     const dupDone = await inbound('sim');
     await pending(null);
-    assert.match(dupDone.text, /Já há solicitação fiscal da OS 000001 no estado NEEDS_REVIEW\./);
+    assert.match(dupDone.text, /Já há solicitação fiscal da OS 000001: em revisão manual\./);
     assert.equal((await invoices()).length, 1);
     void dup;
     // Uso incorreto e OS inexistente: respostas determinísticas.
@@ -2590,13 +2590,13 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     await pending(null);
     // Listagem só existe enquanto pendente.
     const list = await inbound('notas');
-    assert.match(list.text, /Solicitações fiscais:\nOS 000001 · Cliente Nota · NEEDS_REVIEW · manual/);
+    assert.match(list.text, /Solicitações fiscais:\nOS 000001 · Cliente Nota · em revisão manual · manual/);
   }],
   ['emissor none e OS inválidas respondem determinístico sem persistir nota', async () => {
     // INVOICE_PROVIDER=none (padrão): comando responde sem criar nada.
     const order = await confirmOrder('Servico sem nota', 'Cliente Sem Nota', '150');
     const none = await inbound(`emitir NF OS ${order.number} 14.01`);
-    assert.match(none.text, /Emissão fiscal automática não configurada \(INVOICE_PROVIDER=none\)\./);
+    assert.match(none.text, /Emissão de nota fiscal automática não está ligada nesta conta ainda\. Fale com o suporte para habilitar\./);
     await pending(null);
     assert.equal((await invoices()).length, 0);
     // OS não confirmada e sem valor: rejeitadas antes da confirmação.
@@ -2686,7 +2686,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     assert.match(close.text, /Recebido: 1 · R\$ 100,00/);
     assert.match(close.text, /Cobranças abertas: 0 · R\$ 0,00/);
     assert.match(close.text, /OS incompletas: OS 000002 \(de \d{2}\/\d{2}\)/);
-    assert.match(close.text, /Notas fiscais pendentes: OS 000001 NEEDS_REVIEW \(OS-1-NF1\)/);
+    assert.match(close.text, /Notas fiscais pendentes: OS 000001 em revisão manual \(OS-1-NF1\)/);
     assert.match(close.text, /Estoque mínimo: cabo 2\/5 m/);
     const weekly = await inbound('relatorio semanal');
     assert.match(weekly.text, /^Relatório semanal \d{2}\/\d{2}\/\d{4}–\d{2}\/\d{2}\/\d{4}/);
@@ -2803,7 +2803,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     assert.match(askBoleto.text, /Confirma\?/);
     const rejected = await inbound('sim');
     await pending(null);
-    assert.match(rejected.text, /Boleto não suportado pelo adapter Efí — use pix ou troque BILLING_PROVIDER\. A intenção foi marcada como ERROR; tente com pix\./);
+    assert.match(rejected.text, /Boleto não suportado por esta conta Efí — use pix ou troque de gateway de cobrança\. Não consegui criar essa cobrança; tente de novo usando pix\./);
     const failed = (await charges())[0]!;
     assert.equal(failed.status, 'ERROR');
     assert.equal(failed.provider_charge_id, null);
@@ -2820,7 +2820,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     assert.equal(efiCallsTo('PATCH', `/v2/cob/${txid}`).length, 1);
     assert.equal(efiCobs[0]!.status, 'REMOVIDA_PELO_USUARIO_RECEBEDOR');
     // Sem cobrança ativa: novo cancelamento não fala com o provedor.
-    assert.match((await inbound(`cancelar cobrança OS ${order.number}`)).text, /Não há cobrança ativa/);
+    assert.match((await inbound(`cancelar cobrança OS ${order.number}`)).text, /Não há cobrança em aberto ou vencida/);
     assert.equal(efiCallsTo('PATCH', '/v2/cob/').length, 1);
   }],
   ['efi webhook com vários pix baixa todos; devolução, Pix sem txid e corpos sem pix não geram evento', async () => {

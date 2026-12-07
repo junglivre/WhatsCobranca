@@ -6,7 +6,7 @@ import { dailyCloseBody, mondayOf, processMessage, queueNotice, spNowParts, week
 import { validHmac, sendWaha, SendFailure } from './waha.js';
 import { formatMoney, osLabel } from './types.js';
 import { getBillingProviders } from './providers/registry.js';
-import { WebhookAuthError, type NormalizedBillingEvent } from './providers/billing/types.js';
+import { WebhookAuthError, safeSecretEqual, type NormalizedBillingEvent } from './providers/billing/types.js';
 import { processFinancialOperations } from './financial-worker.js';
 import { processBillingEventQueue } from './billing-event-worker.js';
 
@@ -242,7 +242,6 @@ async function deliver(prisma: PrismaClient, cfg: Config): Promise<number> {
 // CANCELED/REFUNDED, com dedup_key por transição (webhook + sweep não
 // duplicam aviso).
 
-type BillingEventRow = { id: string; provider: string; event_type: string; payload: unknown };
 type ChargeNoticeRow = {
   id: string;
   service_order_id: string;
@@ -270,75 +269,6 @@ function billingNoticeBody(status: string, charge: ChargeNoticeRow): string {
     default:
       return `Cobrança ${label} estornada (${formatMoney(charge.value_cents)}).`;
   }
-}
-
-async function processBillingEvents(prisma: PrismaClient, cfg: Config, operator: OperatorRow): Promise<number> {
-  const events = await prisma.$queryRawUnsafe<BillingEventRow[]>(
-    'SELECT id, provider, event_type, payload FROM billing_events WHERE NOT processed ORDER BY position LIMIT 20',
-  );
-  let processed = 0;
-  for (const event of events) {
-    const normalized = event.payload as NormalizedBillingEvent;
-    await prisma.$transaction(async (tx) => {
-      const charges = await tx.$queryRawUnsafe<Array<{ id: string }>>(
-        'SELECT id FROM charges WHERE provider=$1 AND provider_charge_id=$2',
-        event.provider, normalized.providerChargeId,
-      );
-      const charge = charges[0];
-      const returning = `RETURNING id, service_order_id, value_cents, paid_value_cents, due_date,
-                   (SELECT number FROM service_orders WHERE id=charges.service_order_id) AS number`;
-      // [novo status, transição permitida de...] — UPDATE condicional: sem
-      // linha retornada o evento é no-op (RECEIVED nunca é rebaixado).
-      let newStatus: 'RECEIVED' | 'OVERDUE' | 'CONFIRMED' | 'CANCELED' | 'REFUNDED' | null = null;
-      let transitioned: ChargeNoticeRow | undefined;
-      if (charge && normalized.type === 'RECEIVED') {
-        newStatus = 'RECEIVED';
-        transitioned = (await tx.$queryRawUnsafe<ChargeNoticeRow[]>(
-          `UPDATE charges SET status='RECEIVED',
-                  paid_value_cents=COALESCE($2, paid_value_cents, value_cents), updated_at=now()
-            WHERE id=$1::uuid AND status IN ('PENDING','OVERDUE','CONFIRMED') ${returning}`,
-          charge.id, normalized.paidValueCents ?? null,
-        ))[0];
-      } else if (charge && normalized.type === 'OVERDUE') {
-        newStatus = 'OVERDUE';
-        transitioned = (await tx.$queryRawUnsafe<ChargeNoticeRow[]>(
-          `UPDATE charges SET status='OVERDUE', updated_at=now()
-            WHERE id=$1::uuid AND status='PENDING' ${returning}`,
-          charge.id,
-        ))[0];
-      } else if (charge && normalized.type === 'CONFIRMED') {
-        newStatus = 'CONFIRMED';
-        transitioned = (await tx.$queryRawUnsafe<ChargeNoticeRow[]>(
-          `UPDATE charges SET status='CONFIRMED', updated_at=now()
-            WHERE id=$1::uuid AND status IN ('PENDING','OVERDUE') ${returning}`,
-          charge.id,
-        ))[0];
-      } else if (charge && (normalized.type === 'CANCELED' || normalized.type === 'REFUNDED')) {
-        newStatus = normalized.type;
-        transitioned = (await tx.$queryRawUnsafe<ChargeNoticeRow[]>(
-          `UPDATE charges SET status=$2, updated_at=now()
-            WHERE id=$1::uuid AND status <> 'RECEIVED' AND status <> $2 ${returning}`,
-          charge.id, normalized.type,
-        ))[0];
-      }
-      // CREATED/PARTIAL/OTHER (e cobrança desconhecida): persistidos para
-      // perícia, sem transição e sem notificação.
-      await tx.$executeRawUnsafe(
-        'UPDATE billing_events SET charge_id=$2::uuid, processed=true, processed_at=now() WHERE id=$1::uuid',
-        event.id, charge?.id ?? null,
-      );
-      // CONFIRMED não notifica: ainda não é dinheiro recebido.
-      if (transitioned && newStatus && newStatus !== 'CONFIRMED') {
-        await queueNotice(
-          tx, operator.id, cfg.OPERATOR_LID,
-          billingNoticeBody(newStatus, transitioned),
-          `billing:${transitioned.id}:${newStatus}`,
-        );
-      }
-    });
-    processed += 1;
-  }
-  return processed;
 }
 
 // Sweep de vencidas: PENDING com due_date anterior ao dia de hoje em
@@ -514,7 +444,7 @@ export async function buildApp(overrides: Partial<Config> = {}) {
   });
 
   app.post('/automation/tick', async (request, reply) => {
-    if (request.headers.authorization !== `Bearer ${cfg.AUTOMATION_TOKEN}`) {
+    if (!safeSecretEqual(request.headers.authorization, `Bearer ${cfg.AUTOMATION_TOKEN}`)) {
       return reply.code(401).send({ error: 'unauthorized' });
     }
     let processed = 0;

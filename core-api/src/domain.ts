@@ -368,7 +368,7 @@ async function orderSummary(tx: Tx, orderId: string): Promise<string> {
     ? order.due_date.toISOString().slice(0, 10)
     : order.due_date;
   const dueLine = dueIso
-    ? `\nVence: ${new Date(`${dueIso}T12:00:00Z`).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}`
+    ? `\nVence: ${formatDue(dueIso)}`
     : '';
   const materials = await orderItemsText(tx, orderId);
   return `${osLabel(order.number)}\nCliente: ${order.customer}\nDescrição: ${order.description}\nValor: ${formatMoney(order.amount_cents)}${dueLine}${materials}\nConfirma? Responda sim ou cancelar.`;
@@ -746,7 +746,7 @@ function audioIntro(transcription: string, extraction: {
     interpreted.push(`valor R$ ${total.toFixed(2).replace('.', ',')}`);
   }
   if (extraction.dueDate) {
-    interpreted.push(`vence ${new Date(`${extraction.dueDate}T12:00:00Z`).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}`);
+    interpreted.push(`vence ${formatDue(extraction.dueDate)}`);
   }
   if (interpreted.length > 0) parts.push(`Interpretei: ${interpreted.join(', ')}.`);
   return parts.join('\n');
@@ -871,7 +871,7 @@ async function confirmationReceipt(tx: Tx, orderId: string): Promise<string> {
   if (!order) throw new Error('ORDER_NOT_FOUND');
   const dueIso = order.due_date instanceof Date ? order.due_date.toISOString().slice(0, 10) : order.due_date;
   const dueLine = dueIso
-    ? `\nVence: ${new Date(`${dueIso}T12:00:00Z`).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}`
+    ? `\nVence: ${formatDue(dueIso)}`
     : '';
   const materials = await orderItemsText(tx, orderId);
   return `${osLabel(order.number)} confirmada.\nCliente: ${order.customer}\nDescrição: ${order.description}\nValor: ${formatMoney(order.amount_cents)}${dueLine}${materials}`;
@@ -1345,7 +1345,7 @@ async function executeInvoiceRequest(
   if (!provider) {
     await saveState(tx, message.operator_id, null, null, null, replyTo);
     await queueReply(tx, message.operator_id, message.id, replyTo,
-      "Emissão fiscal automática não configurada (INVOICE_PROVIDER=none).", 'invoice-none');
+      "Emissão de nota fiscal automática não está ligada nesta conta ainda. Fale com o suporte para habilitar.", 'invoice-none');
     return;
   }
   const order = await tx.$queryRawUnsafe<InvoiceOrderRow[]>(
@@ -1360,7 +1360,7 @@ async function executeInvoiceRequest(
   if (order.status !== 'CONFIRMADA' || !order.amount_cents || order.amount_cents <= 0) {
     await saveState(tx, message.operator_id, null, null, null, replyTo);
     await queueReply(tx, message.operator_id, message.id, replyTo,
-      `A ${osLabel(order.number)} não está mais apta para emissão fiscal (status: ${order.status}, valor: ${formatMoney(order.amount_cents)}).`, 'invoice-stale');
+      `A ${osLabel(order.number)} não está mais apta para emissão fiscal (${orderStatusLabel(order.status)}, valor: ${formatMoney(order.amount_cents)}).`, 'invoice-stale');
     return;
   }
   if (!order.cpf_cnpj) {
@@ -1378,7 +1378,7 @@ async function executeInvoiceRequest(
   if (existing[0]) {
     await saveState(tx, message.operator_id, null, null, null, replyTo);
     await queueReply(tx, message.operator_id, message.id, replyTo,
-      `Já há solicitação fiscal da ${osLabel(order.number)} no estado ${existing[0].status}.`, 'invoice-already-requested');
+      `Já há solicitação fiscal da ${osLabel(order.number)}: ${invoiceStatusLabel(existing[0].status)}.`, 'invoice-already-requested');
     return;
   }
   const sequence = await tx.$queryRawUnsafe<Array<{ seq: number }>>(
@@ -1436,7 +1436,7 @@ async function executeInvoiceRequest(
   await saveState(tx, message.operator_id, null, null, null, replyTo);
   const text = result.status === 'NEEDS_REVIEW'
     ? `Solicitação fiscal da ${osLabel(order.number)} registrada para emissão humana (referência ${externalReference}).`
-    : `Solicitação fiscal da ${osLabel(order.number)} enviada ao emissor (status: ${result.status}).`;
+    : `Solicitação fiscal da ${osLabel(order.number)} enviada ao emissor: ${invoiceStatusLabel(result.status)}.`;
   await queueReply(tx, message.operator_id, message.id, replyTo, text, 'invoice-requested');
 }
 
@@ -1473,7 +1473,7 @@ async function handleInvoiceCommand(
     );
     await queueReply(tx, message.operator_id, message.id, replyTo,
       rows.length === 0 ? 'Nenhuma solicitação fiscal pendente.'
-        : `Solicitações fiscais:\n${rows.map((row) => `${osLabel(row.number)} · ${row.customer} · ${row.status} · ${row.provider}`).join('\n')}`,
+        : `Solicitações fiscais:\n${rows.map((row) => `${osLabel(row.number)} · ${row.customer} · ${invoiceStatusLabel(row.status)} · ${row.provider}`).join('\n')}`,
       rows.length === 0 ? 'invoices-none' : 'invoices-list');
     return;
   }
@@ -1485,7 +1485,7 @@ async function handleInvoiceCommand(
   }
   if (!getInvoiceProvider(cfg)) {
     await queueReply(tx, message.operator_id, message.id, replyTo,
-      "Emissão fiscal automática não configurada (INVOICE_PROVIDER=none).", 'invoice-none');
+      "Emissão de nota fiscal automática não está ligada nesta conta ainda. Fale com o suporte para habilitar.", 'invoice-none');
     return;
   }
   const order = await findOrderForInvoice(tx, Number(issue[1]));
@@ -1678,7 +1678,7 @@ async function validateChargeTarget(
   }
   if (order.status !== 'CONFIRMADA') {
     await queueReply(tx, operatorId, sourceMessageId, replyTo,
-      `A ${osLabel(order.number)} não está confirmada (status: ${order.status}). Só é possível cobrar OS confirmada.`, 'charge-os-not-confirmed');
+      `A ${osLabel(order.number)} não está confirmada (${orderStatusLabel(order.status)}). Só é possível cobrar OS confirmada.`, 'charge-os-not-confirmed');
     return null;
   }
   if (order.amount_cents === null || order.amount_cents <= 0) {
@@ -1690,7 +1690,7 @@ async function validateChargeTarget(
   if (active) {
     const due = dueIso(active.due_date);
     await queueReply(tx, operatorId, sourceMessageId, replyTo,
-      `Já há cobrança ativa para a ${osLabel(order.number)}: ${active.method} ${formatMoney(active.value_cents)}${due ? ` vence ${formatDue(due)}` : ''} (${active.status}). Use 'cancelar cobrança OS ${order.number}' antes de criar outra.`,
+      `Já há cobrança ativa para a ${osLabel(order.number)}: ${active.method} ${formatMoney(active.value_cents)}${due ? ` vence ${formatDue(due)}` : ''} (${chargeStatusLabel(active.status)}). Use 'cancelar cobrança OS ${order.number}' antes de criar outra.`,
       'charge-already-active');
     return null;
   }
@@ -1712,7 +1712,7 @@ async function executeChargeCreation(
   if (!provider) {
     await saveState(tx, operatorId, null, null, null, replyTo);
     await queueReply(tx, operatorId, message.id, replyTo,
-      "Cobrança automática não configurada (BILLING_PROVIDER=none). Use 'recebi OS <n> <valor>' para registrar pagamento externo.", 'charge-none');
+      "Cobrança automática não está ligada nesta conta ainda. Use 'recebi OS <n> <valor>' para registrar um pagamento que você recebeu por fora.", 'charge-none');
     return;
   }
   const orderId = payload.chargeOsId;
@@ -1729,14 +1729,14 @@ async function executeChargeCreation(
   if (order.status !== 'CONFIRMADA' || order.amount_cents === null || order.amount_cents <= 0) {
     await saveState(tx, operatorId, null, null, null, replyTo);
     await queueReply(tx, operatorId, message.id, replyTo,
-      `A ${osLabel(order.number)} não está mais apta para cobrança (status: ${order.status}, valor: ${formatMoney(order.amount_cents)}).`, 'charge-stale');
+      `A ${osLabel(order.number)} não está mais apta para cobrança (${orderStatusLabel(order.status)}, valor: ${formatMoney(order.amount_cents)}).`, 'charge-stale');
     return;
   }
   const active = await findActiveCharge(tx, order.id);
   if (active) {
     await saveState(tx, operatorId, null, null, null, replyTo);
     await queueReply(tx, operatorId, message.id, replyTo,
-      `Já há cobrança ativa para a ${osLabel(order.number)} (${active.method} ${formatMoney(active.value_cents)}, ${active.status}). Nada foi criado.`, 'charge-already-active');
+      `Já há cobrança ativa para a ${osLabel(order.number)} (${active.method} ${formatMoney(active.value_cents)}, ${chargeStatusLabel(active.status)}). Nada foi criado.`, 'charge-already-active');
     return;
   }
   const seqRows = await tx.$queryRawUnsafe<Array<{ seq: number }>>(
@@ -1798,7 +1798,7 @@ async function executeChargeCreation(
     await tx.$executeRawUnsafe("UPDATE charges SET status='ERROR', updated_at=now() WHERE id=$1::uuid", chargeId);
     await saveState(tx, operatorId, null, null, null, replyTo);
     await queueReply(tx, operatorId, message.id, replyTo,
-      `${unsupportedMethod} A intenção foi marcada como ERROR; tente com pix.`,
+      `${unsupportedMethod} Não consegui criar essa cobrança; tente de novo usando pix.`,
       'charge-unsupported-method');
     return;
   }
@@ -1821,7 +1821,7 @@ async function executeChargeCreation(
     await tx.$executeRawUnsafe("UPDATE charges SET status='ERROR', updated_at=now() WHERE id=$1::uuid", chargeId);
     await saveState(tx, operatorId, null, null, null, replyTo);
     await queueReply(tx, operatorId, message.id, replyTo,
-      `Falha ao criar a cobrança no provedor (${failureName}) e a reconciliação por ${externalReference} não encontrou cobrança lá. A intenção foi marcada como ERROR; tente novamente.`,
+      `Não consegui criar a cobrança no provedor (${failureName}) e não encontrei nada em nome da ${osLabel(order.number)} lá. Nada foi cobrado; tente novamente em alguns minutos.`,
       'charge-error');
     return;
   }
@@ -2021,6 +2021,40 @@ function formatPhone(phone: string | null): string {
   if (!phone) return 'sem telefone cadastrado';
   return `+${phone}`;
 }
+function orderStatusLabel(status: string): string {
+  switch (status) {
+    case 'AGUARDANDO_DADOS': return 'sem valor definido';
+    case 'AGUARDANDO_CONFIRMACAO': return 'aguardando confirmação';
+    case 'CONFIRMADA': return 'confirmada';
+    case 'CANCELADA': return 'cancelada';
+    default: return status;
+  }
+}
+function chargeStatusLabel(status: string): string {
+  switch (status) {
+    case 'DRAFT': return 'em criação';
+    case 'PENDING': return 'em aberto';
+    case 'OVERDUE': return 'vencida';
+    case 'CONFIRMED': return 'confirmada pelo gateway';
+    case 'RECEIVED': return 'recebida';
+    case 'PARTIALLY_PAID': return 'paga parcialmente';
+    case 'REFUNDED': return 'estornada';
+    case 'CANCELED': return 'cancelada';
+    case 'ERROR': return 'com erro';
+    default: return status;
+  }
+}
+function invoiceStatusLabel(status: string): string {
+  switch (status) {
+    case 'READY_FOR_APPROVAL': return 'aguardando emissão';
+    case 'NEEDS_REVIEW': return 'em revisão manual';
+    case 'AUTHORIZED': return 'emitida';
+    case 'CANCELED': return 'cancelada';
+    case 'REJECTED': return 'rejeitada pelo emissor';
+    default: return status;
+  }
+}
+
 
 function formatAddress(customer: CustomerContactRow): string {
   if (!customer.address_street || !customer.address_number || !customer.address_district
@@ -2165,7 +2199,7 @@ async function handleCustomerCommand(tx: Tx, message: MessageRow, body: string, 
     const zip = parts.length === 5 ? parts[4]!.replace(/\D/g, '') : '';
     if (!cityState || !/^\d{8}$/.test(zip) || parts.some((part) => !part)) {
       await queueReply(tx, message.operator_id, message.id, replyTo,
-        'Formato: endereco <nome> | <rua>, <número>, <bairro>, <cidade>/<UF>, <CEP>', 'address-invalid');
+        'Formato: endereco Maria | Rua das Flores, 123, Centro, Gravatal/SC, 88720000', 'address-invalid');
       return true;
     }
     await beginCustomerUpdate(tx, message, replyTo, clean(address[1]!), {
@@ -2176,7 +2210,7 @@ async function handleCustomerCommand(tx: Tx, message: MessageRow, body: string, 
   }
   if (/^endere[cç]o\b/i.test(body)) {
     await queueReply(tx, message.operator_id, message.id, replyTo,
-      'Formato: endereco <nome> | <rua>, <número>, <bairro>, <cidade>/<UF>, <CEP>', 'address-usage');
+      'Formato: endereco Maria | Rua das Flores, 123, Centro, Gravatal/SC, 88720000', 'address-usage');
     return true;
   }
   const optIn = /^(autorizar|revogar)\s+(.+)$/i.exec(body);
@@ -2219,7 +2253,7 @@ async function executeOrderCancellation(
   if (active[0]) {
     await saveState(tx, message.operator_id, null, null, null, replyTo);
     await queueReply(tx, message.operator_id, message.id, replyTo,
-      `A ${osLabel(order.number)} tem cobrança ${active[0].status} — cancele a cobrança antes (cancelar cobrança OS ${order.number}).`,
+      `A ${osLabel(order.number)} tem cobrança ${chargeStatusLabel(active[0].status)} — cancele a cobrança antes (cancelar cobrança OS ${order.number}).`,
       'order-cancel-active-charge');
     return;
   }
@@ -2306,7 +2340,7 @@ async function handleOrderLifecycleCommand(tx: Tx, message: MessageRow, body: st
   );
   if (active[0]) {
     await queueReply(tx, message.operator_id, message.id, replyTo,
-      `A ${osLabel(order.number)} tem cobrança ${active[0].status} — cancele a cobrança antes (cancelar cobrança OS ${order.number}).`,
+      `A ${osLabel(order.number)} tem cobrança ${chargeStatusLabel(active[0].status)} — cancele a cobrança antes (cancelar cobrança OS ${order.number}).`,
       'order-cancel-active-charge');
     return true;
   }
@@ -2315,7 +2349,7 @@ async function handleOrderLifecycleCommand(tx: Tx, message: MessageRow, body: st
   ))[0]?.count ?? 0n;
   await saveState(tx, message.operator_id, 'CANCEL_ORDER_CONFIRM', { cancelOrderId: order.id, cancelOrderNumber: order.number }, null, replyTo);
   await queueReply(tx, message.operator_id, message.id, replyTo,
-    `Cancelar a ${osLabel(order.number)} (${order.customer}, ${formatMoney(order.amount_cents)}, status ${order.status})?${order.status === 'CONFIRMADA' && stocked > 0n ? ' Materiais serão estornados ao estoque.' : ''} Responda sim ou cancelar.`,
+    `Cancelar a ${osLabel(order.number)} (${order.customer}, ${formatMoney(order.amount_cents)}, ${orderStatusLabel(order.status)})?${order.status === 'CONFIRMADA' && stocked > 0n ? ' Materiais serão estornados ao estoque.' : ''} Responda sim ou cancelar.`,
     'order-cancel-confirm');
   return true;
 }
@@ -2345,7 +2379,7 @@ async function handleBillingCommand(
       ? 'Nenhuma cobrança aberta.'
       : `Cobranças abertas:\n${rows.map((row) => {
         const due = dueIso(row.due_date);
-        return `${osLabel(row.number)} · ${row.customer} · ${formatMoney(row.value_cents)} · vence ${due ? formatDue(due).slice(0, 5) : '—'} · ${row.status}`;
+        return `${osLabel(row.number)} · ${row.customer} · ${formatMoney(row.value_cents)} · vence ${due ? formatDue(due).slice(0, 5) : '—'} · ${chargeStatusLabel(row.status)}`;
       }).join('\n')}`;
     await queueReply(tx, operatorId, sourceMessageId, replyTo, response, 'charges-list');
     return;
@@ -2414,7 +2448,7 @@ async function handleBillingCommand(
     const active = await findActiveCharge(tx, order.id);
     if (!active) {
       await queueReply(tx, operatorId, sourceMessageId, replyTo,
-        `Não há cobrança ativa (PENDING ou OVERDUE) para a ${osLabel(order.number)}.`, 'charge-cancel-none');
+        `Não há cobrança em aberto ou vencida para a ${osLabel(order.number)}.`, 'charge-cancel-none');
       return;
     }
     await saveState(tx, operatorId, 'CANCEL_CHARGE_CONFIRM', {
@@ -2429,7 +2463,7 @@ async function handleBillingCommand(
   if (cobrar) {
     if (!getBillingProvider(cfg)) {
       await queueReply(tx, operatorId, sourceMessageId, replyTo,
-        "Cobrança automática não configurada (BILLING_PROVIDER=none). Use 'recebi OS <n> <valor>' para registrar pagamento externo.", 'charge-none');
+        "Cobrança automática não está ligada nesta conta ainda. Use 'recebi OS <n> <valor>' para registrar um pagamento que você recebeu por fora.", 'charge-none');
       return;
     }
     const order = await validateChargeTarget(tx, operatorId, sourceMessageId, replyTo, Number(cobrar[1]));
@@ -2616,9 +2650,6 @@ export function mondayOf(dayIso: string): string {
   return date.toISOString().slice(0, 10);
 }
 
-const brDay = (iso: string) =>
-  new Date(`${iso}T12:00:00Z`).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
-
 type TotalsRow = { count: bigint; total: bigint };
 
 async function dayTotals(tx: Tx, sql: string, from: string, to: string): Promise<TotalsRow> {
@@ -2660,7 +2691,7 @@ async function alertsSection(tx: Tx, todayIso: string): Promise<string> {
       ORDER BY i.created_at LIMIT 5`,
   );
   if (fiscal.length > 0) {
-    parts.push(`Notas fiscais pendentes: ${fiscal.map((row) => `${osLabel(row.number)} ${row.status} (${row.ref})`).join(', ')}`);
+    parts.push(`Notas fiscais pendentes: ${fiscal.map((row) => `${osLabel(row.number)} ${invoiceStatusLabel(row.status)} (${row.ref})`).join(', ')}`);
   }
   const low = await tx.$queryRawUnsafe<Array<{ name: string; quantity: string; min_quantity: string; unit: string }>>(
     `SELECT name, quantity::text, min_quantity::text, unit FROM inventory_items
@@ -2685,7 +2716,7 @@ export async function dailyCloseBody(tx: Tx, dayIso: string): Promise<string> {
       WHERE status='RECEIVED' AND (updated_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1::date AND $2::date`,
     dayIso, dayIso);
   const alerts = await alertsSection(tx, dayIso);
-  return `Fechamento ${brDay(dayIso)}\n` +
+  return `Fechamento ${formatDue(dayIso)}\n` +
     `OS confirmadas: ${Number(orders.count)} · ${formatMoney(Number(orders.total))}\n` +
     `Recebido: ${Number(receipts.count)} · ${formatMoney(Number(receipts.total))}\n` +
     `${await openChargesLine(tx)}${alerts}`;
@@ -2708,7 +2739,7 @@ export async function weeklyReportBody(tx: Tx, mondayIso: string, todayIso: stri
       WHERE (created_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN $1::date AND $2::date`,
     mondayIso, todayIso);
   const alerts = await alertsSection(tx, todayIso);
-  return `Relatório semanal ${brDay(mondayIso)}–${brDay(todayIso)}\n` +
+  return `Relatório semanal ${formatDue(mondayIso)}–${formatDue(todayIso)}\n` +
     `OS confirmadas: ${Number(orders.count)} · ${formatMoney(Number(orders.total))}\n` +
     `Cobrado: ${Number(charged.count)} · ${formatMoney(Number(charged.total))}\n` +
     `Recebido: ${Number(receipts.count)} · ${formatMoney(Number(receipts.total))}\n` +
@@ -2770,7 +2801,7 @@ export async function processMessage(tx: Tx, event: EventRow, cfg: Config): Prom
   }
   if (!hasState && /^corrigir\b/i.test(body)) {
     await queueReply(tx, message.operator_id, message.id, replyTo,
-      'Não há OS em edição. Uma OS confirmada ou cancelada não pode ser alterada nesta POC.', 'no-order-edit');
+      'Não há nenhum atendimento em edição agora. Uma OS confirmada ou cancelada não pode mais ser alterada; cancele e abra um novo atendimento se precisar mudar algo.', 'no-order-edit');
     return;
   }
   if (!hasState && /^material\s+novo$/i.test(body)) {

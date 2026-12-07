@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0 — Revisão geral pós-deploy: UX, segurança e achado crítico documentado
+
+- Mensagem de `ajuda` reescrita: visão geral com exemplo + `ajuda <tema>` detalha cada área (atendimento/clientes/estoque/cobrança/nota/relatórios) em linguagem natural, não mais notação de gramática (`<n>`, `[pix|boleto]`). Tema não reconhecido cai na visão geral, nunca vira atendimento sem querer.
+- Revisão de três frentes (UX das mensagens, qualidade de código, segurança), cada uma por um revisor dedicado read-only, mais investigação própria: jargão técnico e status cru (`PENDING`/`OVERDUE`/`READY_FOR_APPROVAL`/nomes de env var) removidos de ~16 mensagens ao operador; `/automation/tick` passou a comparar o Bearer token em constant-time (único segredo HTTP que tinha ficado de fora dessa regra); código morto removido (`processBillingEvents` do modelo antigo em `app.ts`) e duplicação de formatação de data eliminada.
+- **Achado crítico documentado, não corrigido neste ciclo (ver RF-ISSUES.md FIN-07):** o worker financeiro durável do ciclo anterior nunca é acionado — nenhum código insere `financial_operations`. Criação/cancelamento de cobrança, solicitação de nota fiscal e processamento de áudio continuam síncronos dentro da transação da inbox (timeout de 5s), o mesmo risco que o worker foi construído para eliminar. Não é explorável hoje (billing desligado, nota em adapter manual sem I/O, áudio sem credencial) mas precisa ser ligado antes de qualquer credencial Asaas/Efí real entrar em produção.
+- Prova: `npm run verify` 64 cenários PASS + VERIFY PASS (exit 0); `tsc --noEmit` limpo.
+
 ## 0.10.0 — Ciclo de correções de 12/11/2026
 
 - Diagnóstico priorizado em `SAME-PAGE-LOG.md`: durabilidade de cobranças, pagamentos parciais/confirmados, troca de gateway, estoque, Efí, segurança, relatórios e operação. README corrigido para distinguir homologação, emissão fiscal manual e integrações futuras; OpenAPI alinhado ao tratamento de envelopes autenticados inválidos (200), `body` nullable e `media` opcional.

@@ -140,7 +140,7 @@ export class EfiBillingProvider implements BillingProvider {
 
   async createCharge(input: CreateChargeInput): Promise<CreatedCharge> {
     if (input.method !== 'PIX') {
-      throw new UnsupportedMethodError('Boleto não suportado pelo adapter Efí — use pix ou troque BILLING_PROVIDER.');
+      throw new UnsupportedMethodError('Boleto não suportado por esta conta Efí — use pix ou troque de gateway de cobrança.');
     }
     const expiration = expirationFor(input.dueDate);
     if (expiration === null) {

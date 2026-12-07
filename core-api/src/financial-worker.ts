@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import type { Config } from './config.js';
-import { formatMoney, type Tx } from './types.js';
+import { formatMoney, osLabel, type Tx } from './types.js';
 import { applyPreparedAudio, queueNotice, queueReply, type MessageRow, type PreparedAudio } from './domain.js';
 import { downloadWahaMedia, MediaFailure } from './waha.js';
 import { extractServiceIntent, GroqFailure, transcribeAudio } from './groq.js';
@@ -175,7 +175,7 @@ async function completeChargeCreate(prisma: PrismaClient, operation: OperationRo
     await prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe("UPDATE charges SET status='ERROR', updated_at=now() WHERE id=$1::uuid AND status='DRAFT'", charge.id);
       await systemAudit(tx, 'charge', charge.id, 'CREATE_PROVIDER_UNAVAILABLE', 'DRAFT', 'ERROR', operation.provider);
-      await finishMessage(tx, operation, 'ERROR', `Não foi possível criar a cobrança: o provider histórico ${operation.provider} não está habilitado/configurado. Nenhuma cobrança foi marcada como criada.`, 'charge-provider-unavailable');
+      await finishMessage(tx, operation, 'ERROR', `Não foi possível criar a cobrança: o provedor ${operation.provider}, usado nessa cobrança antiga, não está habilitado nesta instalação. Nenhuma cobrança foi marcada como criada.`, 'charge-provider-unavailable');
     });
     return;
   }
@@ -189,7 +189,7 @@ async function completeChargeCreate(prisma: PrismaClient, operation: OperationRo
       await prisma.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("UPDATE charges SET status='ERROR', updated_at=now() WHERE id=$1::uuid AND status='DRAFT'", charge.id);
         await systemAudit(tx, 'charge', charge.id, 'CREATE_REJECTED', 'DRAFT', 'ERROR', error.message);
-        await finishMessage(tx, operation, 'ERROR', `${error.message} A intenção foi marcada como ERROR; nenhuma nova tentativa automática será feita.`, 'charge-rejected', error.message);
+        await finishMessage(tx, operation, 'ERROR', `${error.message} Nenhuma nova tentativa automática será feita; tente de novo quando corrigir isso.`, 'charge-rejected', error.message);
       });
       return;
     }
@@ -198,7 +198,7 @@ async function completeChargeCreate(prisma: PrismaClient, operation: OperationRo
       await prisma.$transaction(async (tx) => {
         await tx.$executeRawUnsafe('UPDATE charges SET reconciliation_required=true, updated_at=now() WHERE id=$1::uuid', charge.id);
         await systemAudit(tx, 'charge', charge.id, 'CREATE_UNCERTAIN', 'DRAFT', 'DRAFT', 'reconciliation-only; no blind POST');
-        await finishMessage(tx, operation, 'UNCERTAIN', `A criação da cobrança ${charge.external_reference} teve resultado incerto. Ela ficou somente em reconciliação; o sistema não enviará outro POST automaticamente.`, 'charge-uncertain', error instanceof Error ? error.name : 'provider_error');
+        await finishMessage(tx, operation, 'UNCERTAIN', `Não consegui confirmar se a cobrança referente a ${charge.external_reference} foi criada no gateway (a ligação caiu no meio). Estou verificando automaticamente, sem criar uma cobrança duplicada.`, 'charge-uncertain', error instanceof Error ? error.name : 'provider_error');
       });
       return;
     }
@@ -206,7 +206,7 @@ async function completeChargeCreate(prisma: PrismaClient, operation: OperationRo
   if (!created) {
     await prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('UPDATE charges SET reconciliation_required=true WHERE id=$1::uuid', charge.id);
-      await finishMessage(tx, operation, 'UNCERTAIN', `A cobrança ${charge.external_reference} ainda não apareceu na reconciliação. Nenhum novo POST será feito automaticamente.`, 'charge-uncertain');
+      await finishMessage(tx, operation, 'UNCERTAIN', `A cobrança referente a ${charge.external_reference} ainda não apareceu no gateway. Vou continuar verificando automaticamente, sem criar outra.`, 'charge-uncertain');
     });
     return;
   }
@@ -214,7 +214,7 @@ async function completeChargeCreate(prisma: PrismaClient, operation: OperationRo
   let pixProblem = '';
   if (charge.method === 'PIX') {
     try { pixCopyPaste = (await provider.getPixData(created.providerChargeId)).copyPaste; }
-    catch { pixProblem = ' Pix criada, mas o copia-e-cola ainda não está disponível; consulte o provider sem reenviar a criação.'; }
+    catch { pixProblem = ' Pix criada, mas o copia-e-cola ainda não está disponível; consulte o provedor sem reenviar a criação.'; }
   }
   await prisma.$transaction(async (tx) => {
     const previous = 'DRAFT';
@@ -226,7 +226,7 @@ async function completeChargeCreate(prisma: PrismaClient, operation: OperationRo
     await systemAudit(tx, 'charge', charge.id, 'CREATE_RECONCILED', previous, created!.status, charge.external_reference);
     const intro = created!.status === 'RECEIVED'
       ? `A cobrança ${charge.external_reference} já consta recebida no gateway, mas sem movimento financeiro datado verificável; ela foi mantida para conciliação e não foi contada como dinheiro.`
-      : `Cobrança criada: OS ${String(charge.number).padStart(6, '0')} · ${charge.method === 'PIX' ? 'Pix' : 'Boleto'} · ${formatMoney(charge.value_cents)}.`;
+      : `Cobrança criada: ${osLabel(charge.number)} · ${charge.method === 'PIX' ? 'Pix' : 'Boleto'} · ${formatMoney(charge.value_cents)}.`;
     const payment = pixCopyPaste ? `\nPix copia-e-cola:\n${pixCopyPaste}` : pixProblem;
     await finishMessage(tx, operation, 'DONE', `${intro}${payment}`, 'charge-created');
   });
@@ -239,7 +239,7 @@ async function completeChargeCancel(prisma: PrismaClient, operation: OperationRo
   const provider = getEnabledBillingProvider(cfg, charge.provider);
   if (!provider && charge.provider !== 'manual') {
     await prisma.$transaction(async (tx) => {
-      await finishMessage(tx, operation, 'ERROR', `A cobrança usa ${charge.provider}, que não está habilitado com credenciais nesta instalação. O estado foi preservado; configure o provider histórico antes de cancelar.`, 'charge-cancel-provider-missing');
+      await finishMessage(tx, operation, 'ERROR', `A cobrança usa ${charge.provider}, que não está habilitado com credenciais nesta instalação. O estado foi preservado; configure esse provedor histórico antes de cancelar.`, 'charge-cancel-provider-missing');
     });
     return;
   }
@@ -248,7 +248,7 @@ async function completeChargeCancel(prisma: PrismaClient, operation: OperationRo
   } catch (error) {
     await prisma.$transaction(async (tx) => {
       await systemAudit(tx, 'charge', charge.id, 'CANCEL_UNCERTAIN', charge.provider, charge.provider, 'provider cancellation did not confirm');
-      await finishMessage(tx, operation, 'UNCERTAIN', `O cancelamento da cobrança da OS ${String(charge.number).padStart(6, '0')} não foi confirmado pelo provider. O estado foi preservado e não haverá cancelamento local falso.`, 'charge-cancel-uncertain', error instanceof Error ? error.name : 'provider_error');
+      await finishMessage(tx, operation, 'UNCERTAIN', `Não consegui confirmar com o gateway se a cobrança da ${osLabel(charge.number)} foi cancelada. Para sua segurança, mantive como estava; tente de novo em alguns minutos.`, 'charge-cancel-uncertain', error instanceof Error ? error.name : 'provider_error');
     });
     return;
   }
@@ -257,7 +257,7 @@ async function completeChargeCancel(prisma: PrismaClient, operation: OperationRo
       "UPDATE charges SET status='CANCELED', updated_at=now() WHERE id=$1::uuid AND status IN ('PENDING','OVERDUE','CONFIRMED','PARTIALLY_PAID') RETURNING id", charge.id,
     );
     if (changed[0]) await systemAudit(tx, 'charge', charge.id, 'CANCEL_PROVIDER', charge.status, 'CANCELED', charge.provider);
-    await finishMessage(tx, operation, 'DONE', `Cobrança da OS ${String(charge.number).padStart(6, '0')} cancelada.`, 'charge-canceled');
+    await finishMessage(tx, operation, 'DONE', `Cobrança da ${osLabel(charge.number)} cancelada.`, 'charge-canceled');
   });
 }
 

@@ -37,7 +37,10 @@ function notice(status: string, number: number, value: number): string {
   if (status === 'RECEIVED') return `Cobrança ${osLabel(number)} recebida: ${formatMoney(value)}`;
   if (status === 'PARTIALLY_PAID') return `Cobrança ${osLabel(number)} recebeu pagamento parcial: ${formatMoney(value)}.`;
   if (status === 'REFUNDED') return `Cobrança ${osLabel(number)} foi estornada; saldo financeiro recalculado.`;
-  return `Cobrança ${osLabel(number)} atualizada: ${status}.`;
+  if (status === 'OVERDUE') return `Cobrança ${osLabel(number)} venceu sem pagamento.`;
+  if (status === 'CANCELED') return `Cobrança ${osLabel(number)} foi cancelada (pelo cliente ou pelo gateway).`;
+  if (status === 'CONFIRMED') return `Cobrança ${osLabel(number)} foi confirmada pelo gateway; aguardando repasse.`;
+  return `Cobrança ${osLabel(number)} mudou de situação; confira com 'cobranças'.`;
 }
 
 async function processOne(prisma: PrismaClient, cfg: Config, event: EventRow): Promise<void> {
