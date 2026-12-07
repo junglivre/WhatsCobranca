@@ -862,7 +862,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     }
     assert.deepEqual(await counts(), beforeUnauthorizedTick);
     await tick();
-    assert.match(await reply('raw-hmac'), /novo/i);
+    assert.match(await reply('raw-hmac'), /atendimento/i);
     assert.equal((await outbounds('raw-hmac'))[0]!.reply_to, settings.OPERATOR_PHONE);
     assert.equal((await states()).length, 0);
   }],
@@ -1175,7 +1175,7 @@ const scenarios: Array<[string, () => Promise<void>]> = [
     deliveryMode = 'accept';
     await startApp();
     await tick();
-    assert.match(await reply(messageId, 2), /novo/i);
+    assert.match(await reply(messageId, 2), /atendimento/i);
     assert.equal((await outbounds(messageId))[0]!.id, rejected.id);
     assert.equal(providerAttempts.length, 2);
     assert.equal(deliveries.length, 1);
@@ -2895,6 +2895,35 @@ const scenarios: Array<[string, () => Promise<void>]> = [
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
     });
     assert.equal(probe.status, 200);
+  }],
+  ['ajuda mostra visão geral com exemplo; ajuda <tema> detalha cada área com exemplo', async () => {
+    const overview = await inbound('ajuda');
+    assert.match(overview.text, /é só me contar o que você fez/i);
+    assert.match(overview.text, /ajuda cobrança/i);
+    assert.match(overview.text, /ajuda relatórios/i);
+    const atendimento = await inbound('ajuda atendimento');
+    assert.match(atendimento.text, /\*Atendimento\*/);
+    assert.match(atendimento.text, /corrigir valor 150/);
+    const clientes = await inbound('ajuda clientes');
+    assert.match(clientes.text, /\*Clientes\*/);
+    assert.match(clientes.text, /autorizar Carlos/);
+    const estoque = await inbound('ajuda estoque');
+    assert.match(estoque.text, /\*Estoque\*/);
+    assert.match(estoque.text, /entrada 10 cabo/);
+    const cobranca = await inbound('ajuda cobrança');
+    assert.match(cobranca.text, /\*Cobrança\*/);
+    assert.match(cobranca.text, /recebi OS 12 150/);
+    const nota = await inbound('ajuda nota');
+    assert.match(nota.text, /\*Nota fiscal\*/);
+    const relatorios = await inbound('ajuda relatorios');
+    assert.match(relatorios.text, /\*Relatórios\*/);
+    // Acentuado e sem acento aceitos igualmente; tema desconhecido devolve a
+    // visão geral — nunca vira início de um atendimento sem querer.
+    const semAcento = await inbound('ajuda cobranca');
+    assert.match(semAcento.text, /\*Cobrança\*/);
+    const naoReconhecido = await inbound('ajuda blablabla');
+    assert.match(naoReconhecido.text, /é só me contar o que você fez/i);
+    assert.equal((await orders()).length, 0, 'tema não reconhecido não cria atendimento');
   }],
 ];
 

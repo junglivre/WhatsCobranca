@@ -505,15 +505,105 @@ async function resolveCustomer(
 async function processQuery(
   tx: Tx, operatorId: string, sourceMessageId: string, replyTo: string, body: string,
 ): Promise<boolean> {
+  const helpOverview = [
+    'Oi! Pra começar um atendimento não precisa de comando nenhum — é só me contar o que você fez, por exemplo:',
+    '"Troquei a resistência do chuveiro na Dona Marta"',
+    'Eu pergunto o cliente e o valor, e confirmo com você antes de salvar.',
+    '',
+    'Pra ver os comandos de cada área, com exemplo, manda "ajuda" e o tema:',
+    '*ajuda atendimento* — consultar, corrigir ou cancelar uma OS',
+    '*ajuda clientes* — telefone, e-mail, endereço, CPF/CNPJ',
+    '*ajuda estoque* — material, entrada, saldo, ajuste',
+    '*ajuda cobrança* — cobrar, receber, cancelar cobrança',
+    '*ajuda nota* — nota fiscal',
+    '*ajuda relatórios* — fechamento do dia e da semana',
+    '',
+    'A qualquer momento, "cancelar" desfaz o que estiver em andamento.',
+  ];
   if (/^ajuda$/i.test(body)) {
-    await queueReply(tx, operatorId, sourceMessageId, replyTo, [
-      'Atendimento: novo; OS <n>; mostra as OS do <nome>; o que fiz hoje?; corrigir valor|descrição|materiais; cancelar; cancelar OS <n>; continuar OS <n>.',
-      'Clientes: cliente <nome>; histórico <nome>; telefone <nome> <número>; email <nome> <endereço>; endereco <nome> | <rua>, <nº>, <bairro>, <cidade>/<UF>, <CEP>; cpf <nome> <documento>; autorizar <nome>; revogar <nome>.',
-      'Estoque: material novo; entrada <qtd> <material> [custo <valor>]; ajustar <material> para <qtd>; devolver <qtd> <material> OS <n>; saldo <material>; estoque.',
-      'Cobrança: cobrar OS <n> [pix|boleto] [DD/MM/AAAA|+Nd]; cobranças; vencidas; recebi OS <n> <valor> [pix|dinheiro]; cancelar cobrança OS <n>.',
-      'Nota fiscal: emitir NF OS <n> <código>; notas; nota emitida OS <n> <número>; cancelar nota OS <n>.',
-      'Relatórios: fechamento; relatorio semanal.',
-    ].join('\n'), 'help');
+    await queueReply(tx, operatorId, sourceMessageId, replyTo, helpOverview.join('\n'), 'help');
+    return true;
+  }
+  const helpTopic = /^ajuda\s+(\S.*)$/i.exec(body);
+  if (helpTopic) {
+    const topic = helpTopic[1]!.toLowerCase();
+    let lines: string[];
+    if (/^(aten|os\b)/.test(topic)) {
+      lines = [
+        '*Atendimento*',
+        '',
+        'Pra começar, é só descrever o que você fez, sem comando nenhum:',
+        '"Troquei a resistência do chuveiro"',
+        'Eu pergunto o cliente, depois o valor, e no final confirmo com você antes de salvar.',
+        '',
+        'Outros comandos desta área:',
+        '*OS 12* — mostra os dados da ordem de serviço número 12',
+        '*mostra as OS do Carlos* — lista os atendimentos de um cliente',
+        '*o que fiz hoje?* — lista os atendimentos de hoje',
+        '*corrigir valor 150* — troca o valor, antes de confirmar',
+        '*corrigir descrição Troca de resistência* — troca a descrição, antes de confirmar',
+        '*cancelar* — cancela o que está em andamento',
+        '*cancelar OS 12* — cancela uma OS já confirmada',
+        '*continuar OS 12* — retoma uma OS que ficou pela metade',
+      ];
+    } else if (/^client/.test(topic)) {
+      lines = [
+        '*Clientes*',
+        '',
+        '*cliente Carlos* — mostra os dados cadastrados do cliente',
+        '*histórico Carlos* — lista os atendimentos anteriores dele',
+        '*telefone Carlos 11999998888* — grava o telefone',
+        '*email Carlos carlos@email.com* — grava o e-mail',
+        '*cpf Carlos 12345678900* — grava CPF ou CNPJ',
+        '*endereco Carlos | Rua das Flores, 100, Centro, São Paulo/SP, 01000000* — grava o endereço, nessa ordem e separado por vírgula',
+        '*autorizar Carlos* — permite mandar cobrança por aqui pra esse cliente',
+        '*revogar Carlos* — tira essa permissão',
+      ];
+    } else if (/^(estoque|material)/.test(topic)) {
+      lines = [
+        '*Estoque*',
+        '',
+        '*material novo* — cadastra um material novo (eu pergunto nome, saldo inicial e custo)',
+        '*entrada 10 cabo* — dá entrada de 10 unidades de cabo',
+        '*entrada 10 cabo custo 5,00* — a mesma entrada, já informando o custo',
+        '*ajustar cabo para 20* — corrige o saldo manualmente pra 20',
+        '*devolver 2 cabo OS 5* — devolve 2 unidades usadas na OS 5',
+        '*saldo cabo* — mostra quanto tem de cabo',
+        '*estoque* — lista tudo que tem no estoque',
+      ];
+    } else if (/^cobr/.test(topic)) {
+      lines = [
+        '*Cobrança*',
+        '',
+        '*cobrar OS 12* — eu pergunto a forma (Pix ou boleto) e o vencimento',
+        '*cobrar OS 12 pix* — já cria no Pix, só falta o vencimento',
+        '*cobrar OS 12 pix 20/12/2026* — cria direto, com forma e vencimento',
+        '*cobranças* — lista as cobranças em aberto',
+        '*vencidas* — lista só as que já venceram',
+        '*recebi OS 12 150* — registra que recebeu R$ 150 (eu pergunto se foi Pix ou dinheiro)',
+        '*recebi OS 12 150 pix* — a mesma coisa, já dizendo a forma',
+        '*cancelar cobrança OS 12* — cancela a cobrança dessa OS',
+      ];
+    } else if (/^(nota|fiscal)/.test(topic)) {
+      lines = [
+        '*Nota fiscal*',
+        '',
+        '*emitir NF OS 12 101* — pede a emissão da nota (101 é o código do serviço)',
+        '*notas* — lista as notas pendentes de emissão',
+        '*nota emitida OS 12 000123* — confirma que a nota 000123 já foi emitida',
+        '*cancelar nota OS 12* — cancela o pedido de nota',
+      ];
+    } else if (/^relat[óo]rio/.test(topic)) {
+      lines = [
+        '*Relatórios*',
+        '',
+        '*fechamento* — resumo de hoje: quanto confirmou, recebeu e tem em aberto',
+        '*relatorio semanal* — o mesmo resumo, da semana',
+      ];
+    } else {
+      lines = helpOverview;
+    }
+    await queueReply(tx, operatorId, sourceMessageId, replyTo, lines.join('\n'), 'help-topic');
     return true;
   }
   const os = body.match(/^OS\s+(\d+)$/i);
